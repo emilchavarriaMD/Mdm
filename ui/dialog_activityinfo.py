@@ -8,7 +8,7 @@ from services import coherencia
 from services import cie11_catalog as cat
 from services import cie11_ssr as ssr_cat
 from services import hea_banco
-from services import examen_fisico, plan_banco
+from services import examen_fisico, pediatria, plan_banco
 from services import medicamentos
 from ui import buscador, dialogs, med_picker, theme, widgets
 from ui.dialogs import _Modal
@@ -474,7 +474,7 @@ class ActivityInfoDialog(_Modal):
             d = ssr_cat.from_label(cb.get_value())[0] if hasattr(ssr_cat, "from_label") else cb.get_value()
             if not d:
                 continue
-            abrev = self.dx_rows[i][0] if i < len(self.dx_rows) else ""
+            abrev = sug[i].get("abrev", "") if i < len(sug) else ""     # texto del ATA de esta sugerencia
             auto = i < len(sug) and (sug[i].get("descripcion") or "") == d
             t = hea_banco.fuente_hea_ssr(abrev, d, auto)
             if t not in out:
@@ -979,7 +979,14 @@ class ActivityInfoDialog(_Modal):
             setattr(self, auto_attr, texto)
         rng = random.Random()
         if cual in (None, "aps"):
-            poner(self.plan, plan_banco.compose([d for d in self._dx_aps_plan() if d], rng=rng), "_plan_auto")
+            p = self._persona()
+            if pediatria.aplica(p.get("sexo"), p.get("edad"), p.get("unidad", "años")):
+                texto = pediatria.plan(p.get("sexo"), actual=self.plan.get("1.0", "end"), rng=rng) if forzar \
+                    else (self._plan_auto.strip() if self._plan_auto.strip() in pediatria.versiones_plan(p.get("sexo"))
+                          else pediatria.versiones_plan(p.get("sexo"))[0])
+            else:
+                texto = plan_banco.compose([d for d in self._dx_aps_plan() if d], rng=rng)
+            poner(self.plan, texto, "_plan_auto")
         if cual in (None, "ssr") and hasattr(self, "ssr_plan"):
             cuerpo = plan_banco.compose([d for d in (self._dx_ssr() or self._dx_para_plan()) if d], rng=rng, ssr=True)
             poner(self.ssr_plan, (ai.PLAN_SSR_INICIO + " " + cuerpo).strip(), "_ssr_plan_auto")
@@ -1032,7 +1039,14 @@ class ActivityInfoDialog(_Modal):
         if not forzar and self.hea.get("1.0", "end").strip() != self._hea_auto.strip():
             return
         p = self._persona()
-        texto, avisos = hea_banco.compose(p.get("sexo"), p.get("edad"), [d for d in self._dx_aps_hea() if d], p.get("unidad", "años"))
+        ped = pediatria.tipo(p.get("sexo"), p.get("edad"), p.get("unidad", "años"))
+        if ped:
+            # menores: control de niño sano (< 1 año) o desparasitante y multivitaminas; «Otra versión» cambia la redacción
+            actual, vers = self.hea.get("1.0", "end").strip(), pediatria.versiones_hea(p.get("sexo"), ped)
+            texto = pediatria.hea(p.get("sexo"), actual=actual, cual=ped) if forzar else (actual if actual in vers else vers[0])
+            avisos = [pediatria.AVISOS[ped]]
+        else:
+            texto, avisos = hea_banco.compose(p.get("sexo"), p.get("edad"), [d for d in self._dx_aps_hea() if d], p.get("unidad", "años"))
         self.hea.delete("1.0", "end")
         self.hea.insert("1.0", texto)
         self._hea_auto = texto

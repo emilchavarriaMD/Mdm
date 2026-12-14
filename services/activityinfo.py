@@ -17,6 +17,7 @@ from services import cie11_catalog as cat
 from services import cie11_ssr
 from services import ata as _ata
 from services import hea_banco
+from services import pediatria
 from services.hea import generate_hea
 
 FORM_URL = "https://www.activityinfo.org/app#form/cgagdtzm4cnphz5kmo/newRecord"
@@ -375,6 +376,10 @@ def build_defaults(db, rec: dict) -> dict:
                 edad = str(nac[0]) if nac[1] == "años" else "0"
         else:
             persona = {"sexo": sexo, "edad": "", "unidad": "años"}
+    # menores y adolescentes: diagnósticos fijos en vez de los del ATA (services/pediatria.py)
+    fijos = pediatria.diagnosticos(persona["sexo"], persona["edad"], persona["unidad"])
+    if fijos:
+        dxs = fijos[0]
     descs = []
     for x in dxs:
         d = cat.from_label(x["descripcion"])[0] if x["descripcion"] else ""
@@ -390,6 +395,8 @@ def build_defaults(db, rec: dict) -> dict:
             ssr_dx.append({"abrev": x["abrev"], "descripcion": d2[0][0], "cie11": d2[0][1]})
         else:
             ssr_dx.append({"abrev": x["abrev"], "descripcion": "", "cie11": ""})
+    if fijos:
+        ssr_dx = fijos[1]
     # HEA de APS: solo los diagnósticos que no pasan a SSR (si todos pasan, se usan todos); HEA de SSR: solo los de SSR
     aps_descs = [d for d, y in zip(descs, ssr_dx) if not y["descripcion"]]
     if not any(aps_descs):
@@ -400,6 +407,9 @@ def build_defaults(db, rec: dict) -> dict:
         hea = hea_banco.compose(persona["sexo"], persona["edad"], aps_descs, persona["unidad"])[0]
     else:
         hea = generate_hea(rec, desc)
+    ped = pediatria.tipo(persona["sexo"], persona["edad"], persona["unidad"])
+    if ped:              # menores: control de niño sano (< 1 año) o desparasitante y multivitaminas
+        hea = pediatria.hea(persona["sexo"], primera=True, cual=ped)
     ssr_hea = (hea_banco.compose(persona["sexo"], persona["edad"], ssr_descs, persona["unidad"])[0]
                if ssr_descs else hea)
     vit = vitales_defecto(persona["sexo"], persona["edad"], persona["unidad"],
@@ -421,7 +431,7 @@ def build_defaults(db, rec: dict) -> dict:
                          estado_civil=_ata.estado_civil_ai(rec.get("estado_civil")),
                          ocupacion=_ata.ocupacion_ai(rec.get("profesion"))), "perfil": PERFIL_FIJO,
         "ata_estado_civil": _ata.estado_civil_ai(rec.get("estado_civil")), "ata_ocupacion": _ata.ocupacion_ai(rec.get("profesion")),
-        "consultas": [CONSULTA_APS], "profesional": st["ai_profesional"],
+        "consultas": [CONSULTA_APS] + (["Salud Sexual y Reproductiva"] if fijos and fijos[2] else []), "profesional": st["ai_profesional"],
         "tipo_consulta": "Primera", "dx": dxs,
     }
 

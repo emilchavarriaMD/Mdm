@@ -11,13 +11,16 @@ import random
 import re
 
 from services import cie11_catalog as cat
-from services import hea_pf
+from services import hea_curadas, hea_pf
 from services.hea_data import ALIAS, BANK, SINONIMOS
 from services.hea_data_gen import ALIAS_GEN, BANK_GEN
 
 # El banco generado (tools/hea_gen.py) reemplaza las versiones de los diagnósticos que tienen ficha clínica nueva
 # y agrega los de la lista SSR que no existían.
 BANK.update(BANK_GEN)
+# Diagnósticos que se enlazan solos por edad y sexo: 25 versiones revisadas a mano (services/hea_curadas.py).
+for _n, _v in hea_curadas.CURADAS.items():
+    BANK[_n] = dict(BANK[_n], v=list(_v), **hea_curadas.CAMBIOS.get(_n, {}))
 # Planificación familiar: la HEA habla del método que dice el ATA (ACOs, DEPO, implante, DIU, condón…): services/hea_pf.py.
 BANK[326]["v"] = hea_pf.VERSIONES["oral"]
 BANK[152]["v"] = hea_pf.VERSIONES["generico"]

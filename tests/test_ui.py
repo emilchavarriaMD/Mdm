@@ -296,8 +296,9 @@ class UITests(unittest.TestCase):
         d2 = ai.build_defaults(self.db, {"nombre": "Ana", "sexo": "M", "edad_anios": "30", "fecha": "2026-10-15",
                                          "loc": " Brisas 1 ", "dx1": "HTA"})
         self.assertEqual(d2["punto_especifico"], "Brisas 1")
-        self.assertEqual(d["dx"][0]["descripcion"], "")  # sin equivalencia: no se inventa
-        p = ai.payload(d)
+        self.assertEqual(d["dx"][0]["descripcion"], "Examen de salud de rutina del niño")   # menor de 1 año: dx fijo
+        self.assertEqual(d2["dx"][0]["descripcion"], "")  # adulto sin equivalencia: no se inventa
+        p = ai.payload(d2)
         self.assertEqual(p["n_dx"], 1)
         self.assertEqual(p["dx"][0]["abrev"], "HTA")
 
@@ -385,25 +386,71 @@ class UITests(unittest.TestCase):
         for d, _c in __import__("services.cie11_catalog", fromlist=["x"]).CATALOG:
             self.assertIsNotNone(hb.bank_id(d), d)
 
+    def test_04f_hea_y_plan_pediatricos(self):
+        """Niñas y niños < 10 años y niños varones < 15: HEA y plan de desparasitante y multivitaminas."""
+        from services import pediatria
+        from ui.dialog_activityinfo import ActivityInfoDialog
+        d = {"dx": [{"abrev": "RC", "descripcion": "", "cie11": ""}], "consultas": [],
+             "hea_persona": {"sexo": "M", "edad": "6", "unidad": "años"}, "hea": "", "edad": "6", "plan": "Plan"}
+        dlg = ActivityInfoDialog(self.root, d)
+        dlg._regen_hea(False)
+        hea = dlg.hea.get("1.0", "end").strip()
+        self.assertIn(hea, pediatria.versiones_hea("M"))
+        self.assertIn("desparasitante y multivitaminas", dlg.plan.get("1.0", "end"))
+        dlg._regen_hea(False)                                     # «Otra versión»: otra redacción
+        self.assertNotEqual(dlg.hea.get("1.0", "end").strip(), hea)
+        dlg.w["edad"].set_value("12")                             # niña de 12: vuelve a la HEA por diagnóstico
+        dlg._regen_hea(False)
+        self.assertNotIn("desparasitante", dlg.hea.get("1.0", "end"))
+        self.assertNotIn("desparasitante", dlg.plan.get("1.0", "end"))
+        dlg.w["genero"].set_value("Hombre CIS")                   # niño de 12: sí entra
+        dlg._regen_hea(True)
+        self.assertIn(dlg.hea.get("1.0", "end").strip(), pediatria.versiones_hea("H"))
+        self.assertIn(dlg.plan.get("1.0", "end").strip(), pediatria.versiones_plan("H"))
+        dlg.plan.insert("end", " EDITADO")                        # lo escrito a mano no se pisa
+        dlg._regen_plan()
+        self.assertIn("EDITADO", dlg.plan.get("1.0", "end"))
+        dlg.destroy()
+        # menor de 1 año: control de niño sano; el plan no es el de desparasitante
+        d = dict(d, hea_persona={"sexo": "H", "edad": "7", "unidad": "meses"}, edad="0")
+        dlg = ActivityInfoDialog(self.root, d)
+        dlg._regen_hea(False)
+        self.assertIn(dlg.hea.get("1.0", "end").strip(), pediatria.versiones_hea("H", pediatria.LACTANTE))
+        self.assertNotIn("desparasitante", dlg.plan.get("1.0", "end"))
+        dlg.destroy()
+
+    def test_04g_adolescente_mujer_con_ssr(self):
+        """La HEA de SSR habla de los diagnósticos de SSR (dismenorrea), no de la fila de APS (adolescencia)."""
+        from services import activityinfo as ai
+        from services import pediatria as P
+        from ui.dialog_activityinfo import ActivityInfoDialog
+        d = {"dx": [dict(P.DX_ADOLESCENCIA)], "ssr_dx": [dict(x) for x in P.DX_SSR_ADOLESCENTE],
+             "consultas": [ai.CONSULTA_APS, "Salud Sexual y Reproductiva"], "genero": "Mujer CIS",
+             "hea_persona": {"sexo": "M", "edad": "16", "unidad": "años"}, "hea": "", "edad": "16"}
+        dlg = ActivityInfoDialog(self.root, d)
+        self.assertEqual(dlg._dx_ssr_hea(), ["Dismenorrea", "Menstruación excesiva con ciclo irregular"])
+        self.assertEqual([x for x in dlg._dx_aps_hea() if x], ["Adolescencia"])
+        dlg.destroy()
+
     def test_04e_hea_se_actualiza_y_respeta_lo_editado(self):
         from ui.dialog_activityinfo import ActivityInfoDialog
         d = {"dx": [{"abrev": "RC", "descripcion": "", "cie11": ""}, {"abrev": "Cervicalgia", "descripcion": "",
                                                                      "cie11": ""}],
-             "consultas": [], "hea_persona": {"sexo": "", "edad": "5", "unidad": "años"}, "hea": "", "edad": "5"}
+             "consultas": [], "hea_persona": {"sexo": "", "edad": "35", "unidad": "años"}, "hea": "", "edad": "35"}
         dlg = ActivityInfoDialog(self.root, d)
         dlg._regen_hea(False)
-        self.assertIn("Beneficiaria/o Fem/Masc de 5 años", dlg.hea.get("1.0", "end"))
+        self.assertIn("Beneficiaria/o Fem/Masc de 35 años", dlg.hea.get("1.0", "end"))
         self.assertEqual([t.cget("text") for t in dlg.dx_tags],
                          ["HEA usa: Nasofaringitis aguda", "HEA usa: Cervicalgia"])
         dlg.w["genero"].set_value("Hombre CIS")
         dlg._regen_hea(True)
-        self.assertIn("Beneficiario Masc de 5 años", dlg.hea.get("1.0", "end"))
+        self.assertIn("Beneficiario Masc de 35 años", dlg.hea.get("1.0", "end"))
         dlg.hea.insert("end", " EDITADO")
-        dlg.w["edad"].set_value("7")
+        dlg.w["edad"].set_value("37")
         dlg._regen_hea(True)
         self.assertIn("EDITADO", dlg.hea.get("1.0", "end"))      # lo escrito a mano no se pisa
         dlg._regen_hea(False)                                     # «Otra versión» sí lo cambia
-        self.assertIn("Beneficiario Masc de 7 años", dlg.hea.get("1.0", "end"))
+        self.assertIn("Beneficiario Masc de 37 años", dlg.hea.get("1.0", "end"))
         self.assertEqual(dlg.examen.get("1.0", "end").strip(), "")          # sin valor inicial en este caso
         # derivación: vacía por defecto y sin los demás campos hasta elegir Sí
         self.assertEqual(dlg.w["va_derivado"].get_value(), "")

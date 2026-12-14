@@ -456,6 +456,96 @@ class TestRevision(unittest.TestCase):
         self.assertEqual(d["hea_persona"]["edad"], "0")
         self.assertEqual(d["estado_civil"], "No aplica")
 
+    def test_hea_pediatrica_por_edad_y_sexo(self):
+        from services import activityinfo as ai
+        from services import pediatria
+        casos = [("M", "9", "años", True), ("M", "10", "años", False), ("H", "13", "años", True), ("H", "14", "años", False),
+                 ("H", "15", "años", False), ("", "5", "años", True), ("", "12", "años", False),
+                 ("M", "8", "meses", False), ("H", "0", "años", False), ("H", "", "años", False)]
+        for sexo, edad, unidad, esperado in casos:
+            self.assertEqual(pediatria.aplica(sexo, edad, unidad), esperado, (sexo, edad, unidad))
+        self.assertEqual(pediatria.versiones_hea("M")[0],
+                         "Menor se presenta con su madre ya que desea desparasitante y multivitaminas.")
+        self.assertGreaterEqual(len(set(pediatria.versiones_hea("H"))), 10)
+        self.assertNotIn("/r", " ".join(pediatria.versiones_hea("") + pediatria.versiones_plan("")))
+        # menores de 1 año: control de niño sano, sin desparasitante
+        for edad, unidad in (("8", "meses"), ("0", "años"), ("20", "días")):
+            self.assertEqual(pediatria.tipo("M", edad, unidad), pediatria.LACTANTE, (edad, unidad))
+        self.assertEqual(pediatria.tipo("M", "1", "años"), pediatria.DESPARASITAR)
+        lact = pediatria.versiones_hea("H", pediatria.LACTANTE) + pediatria.versiones_hea("", pediatria.LACTANTE)
+        self.assertGreaterEqual(len(set(pediatria.versiones_hea("M", pediatria.LACTANTE))), 10)
+        self.assertTrue(all("control de niño sano" in t and "desparasit" not in t for t in lact))
+        self._hoja()
+        rec = dict(A.list_records(self.db)[0])
+        rec.update(edad_anios="12")                                   # niño varón de 12 años
+        self.assertEqual(ai.build_defaults(self.db, rec)["hea"], pediatria.versiones_hea("H")[0])
+        rec.update(edad_anios="0", edad_meses="6")                    # lactante de 6 meses
+        self.assertEqual(ai.build_defaults(self.db, rec)["hea"], pediatria.versiones_hea("H", pediatria.LACTANTE)[0])
+        rec.update(edad_anios="30", edad_meses="")
+        self.assertNotIn("desparasitante", ai.build_defaults(self.db, rec)["hea"])
+
+    def test_diagnosticos_fijos_por_edad_y_sexo(self):
+        from services import activityinfo as ai
+        from services import cie11_catalog as cat
+        from services import cie11_ssr as ssr
+        from services import pediatria as P
+        # todo diagnóstico fijo existe en la lista de ActivityInfo (APS o SSR) con su código
+        for d in (P.DX_NINO_SANO, P.DX_ADOLESCENCIA):
+            self.assertEqual(cat.BY_DESC[d["descripcion"]], d["cie11"])
+        for d in P.DX_SSR_ADOLESCENTE:
+            self.assertEqual(ssr.BY_DESC[d["descripcion"]], d["cie11"])
+        aps = lambda *a: [x["descripcion"] for x in P.diagnosticos(*a)[0]]
+        self.assertEqual(aps("M", "8", "meses"), ["Examen de salud de rutina del niño"])
+        self.assertEqual(aps("H", "13", "años"), ["Examen de salud de rutina del niño"])
+        self.assertEqual(aps("H", "14", "años"), ["Adolescencia"])
+        self.assertEqual(aps("H", "18", "años"), ["Adolescencia"])
+        self.assertEqual(aps("M", "11", "años"), ["Adolescencia"])
+        self.assertIsNone(P.diagnosticos("M", "10", "años"))       # niña de 10: sin regla
+        self.assertIsNone(P.diagnosticos("H", "19", "años"))
+        self.assertIsNone(P.diagnosticos("", "15", "años"))         # sin sexo no se adivina
+        _a, s_m, marcar_m = P.diagnosticos("M", "15", "años")
+        self.assertEqual([x["descripcion"] for x in s_m], ["Dismenorrea", "Menstruación excesiva con ciclo irregular"])
+        self.assertTrue(marcar_m)
+        self.assertFalse(P.diagnosticos("H", "15", "años")[2])
+        # en la ventana: adolescente mujer con SSR marcada y sus dos diagnósticos; el ATA se reemplaza
+        self._hoja()
+        rec = dict(A.list_records(self.db)[0])
+        rec.update(sexo="M", edad_anios="16")
+        d = ai.build_defaults(self.db, rec)
+        self.assertEqual([x["descripcion"] for x in d["dx"]], ["Adolescencia"])
+        self.assertEqual([x["descripcion"] for x in d["ssr_dx"]], ["Dismenorrea", "Menstruación excesiva con ciclo irregular"])
+        self.assertIn("Salud Sexual y Reproductiva", d["consultas"])
+        # HEA del banco: APS = revisión general sin síntomas; SSR = sus diagnósticos
+        self.assertIn("que acude a", d["hea"])
+        self.assertIn("revisi", d["hea"])
+        self.assertIn("menstrua", d["ssr_hea"].lower())
+        self.assertFalse(P.aplica("M", "16", "años"))                 # el plan no es el de desparasitante
+        rec.update(sexo="H", edad_anios="30")                         # adulto: se respeta el ATA (HTA)
+        d = ai.build_defaults(self.db, rec)
+        self.assertEqual([x["abrev"] for x in d["dx"]], ["HTA"])
+        self.assertEqual(d["consultas"], [ai.CONSULTA_APS])
+
+    def test_hea_curadas_25_y_bien_pegadas(self):
+        """Niño sano, Adolescencia, Dismenorrea y GA22: 25 versiones distintas que se leen bien tras la cabecera."""
+        import random
+        import re
+        from services import hea_banco as hb
+        from services import hea_curadas as hc
+        casos = {288: ("H", "6"), 305: ("M", "15"), 1007: ("M", "15"), 85: ("M", "16")}
+        for n, versiones in hc.CURADAS.items():
+            self.assertEqual(len(versiones), 25, n)
+            self.assertEqual(len(set(versiones)), 25, n)
+            self.assertEqual(hb.BANK[n]["v"], versiones, n)
+            sexo, edad = casos[n]
+            for i in range(60):
+                t, _av = hb.compose(sexo, edad, [hb.BANK[n]["n"]], rng=random.Random(i))
+                self.assertNotRegex(t, r"que presenta (Motivo|motivo|se trata|manifiesta|el cuadro|desde hace)", t)
+                self.assertNotRegex(t, r"ac[nñ]e", t)
+                self.assertTrue(t.endswith("."), t)
+        self.assertNotIn("/a", " ".join(hc.ADOLESCENCIA + hc.NINO_SANO))
+        t, _ = hb.compose("M", "15", ["Adolescencia"], rng=random.Random(3))
+        self.assertTrue(re.search(r"de 15 años de edad, que acude a ", t), t)
+
     def test_edad_absurda_y_cervicalgia(self):
         _h, _c, errs = A.prepare_sheet(HEADER, [dict(fila("X", "H", 340, "HTA"))])
         self.assertTrue(any("no es válida" in e for e in errs))
