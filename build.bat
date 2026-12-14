@@ -28,12 +28,18 @@ python -m pip install -r requirements-build.txt
 if errorlevel 1 goto :error
 
 echo [3/4] Ejecutando pruebas automaticas...
+rem El ZIP de GitHub no trae la carpeta tests (solo esta en el repositorio): sin ella se omiten las pruebas.
+if not exist "tests\" goto :sin_pruebas
 python -m unittest tests.test_all tests.test_hea
 if errorlevel 1 (
     echo [ERROR] Las pruebas fallaron. No se genera el .exe.
     pause
     exit /b 1
 )
+goto :generar
+:sin_pruebas
+echo       Sin carpeta tests: se omiten las pruebas.
+:generar
 
 echo [4/4] Generando el .exe (puede tardar unos minutos)...
 pyinstaller --noconfirm --clean BrigadasMedicas.spec

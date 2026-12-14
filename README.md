@@ -45,7 +45,7 @@ Menú **Configuración → Seguridad**. Se guarda cifrada (PBKDF2). Si se olvida
 · `reports/` (PDF con ReportLab, Excel con OpenPyXL) · `ui/` (pantallas Tkinter) · `tests/`.
 
 ## Pruebas
-`python -m unittest discover -s tests`:
+`python -m unittest discover -s tests` (la carpeta `tests/` está en el repositorio, pero no viene en el ZIP de descarga):
 - `test_all` (datos, PDF, Excel, respaldos), `test_ui` (interfaz; requiere pantalla),
 - `test_hea` (banco de HEA: 3,000 combinaciones al azar de 1–3 diagnósticos, edad y sexo),
 - `test_ai_fill` (llenado de ActivityInfo contra una réplica local del formulario, `tests/mock_activityinfo.html`;

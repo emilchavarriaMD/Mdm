@@ -1,0 +1,3 @@
+# El ZIP de descarga de GitHub (Code > Download ZIP) es para las computadoras de uso: no trae las pruebas.
+# Las pruebas siguen en el repositorio.
+tests/ export-ignore
